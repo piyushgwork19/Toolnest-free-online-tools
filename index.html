@@ -673,18 +673,94 @@
     .dropzone {
       border: 2px dashed var(--border-hover);
       border-radius: var(--radius-md);
-      padding: 1.75rem 1rem;
+      padding: 1.75rem 1.25rem;
       text-align: center;
       cursor: pointer;
       transition: all var(--transition);
       background: var(--bg-surface);
       margin-bottom: 1rem;
-      display: block;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      position: relative;
+      user-select: none;
     }
 
     .dropzone:hover, .dropzone.dragover {
       border-color: var(--accent-purple);
       background: var(--accent-soft);
+    }
+
+    .dropzone.dragover {
+      border-style: solid;
+      box-shadow: 0 0 0 4px var(--accent-soft), 0 8px 24px rgba(109, 40, 217, 0.16);
+      transform: scale(1.015);
+    }
+
+    [data-theme="dark"] .dropzone.dragover {
+      border-color: #A78BFA;
+      box-shadow: 0 0 0 4px rgba(139, 92, 246, 0.22), 0 8px 24px rgba(0, 0, 0, 0.4);
+    }
+
+    .dropzone.has-file {
+      border-color: var(--success);
+      background: var(--success-bg);
+    }
+
+    .dropzone-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: var(--radius-full);
+      background: var(--accent-soft);
+      color: var(--accent-purple);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 0.2rem;
+      transition: transform var(--transition), background var(--transition);
+      pointer-events: none;
+    }
+
+    [data-theme="dark"] .dropzone-icon {
+      color: #C4B5FD;
+    }
+
+    .dropzone.dragover .dropzone-icon {
+      transform: translateY(-3px) scale(1.08);
+      background: var(--accent-gradient);
+      color: #FFFFFF;
+    }
+
+    .dropzone-title {
+      font-weight: 600;
+      font-size: 0.95rem;
+      color: var(--text-primary);
+      pointer-events: none;
+    }
+
+    .dropzone-hint {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+
+    .dropzone-files {
+      margin-top: 0.35rem;
+      padding: 0.45rem 0.75rem;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      font-size: 0.8rem;
+      color: var(--text-primary);
+      max-width: 100%;
+      word-break: break-word;
+      pointer-events: none;
+    }
+
+    .dropzone-files strong {
+      color: var(--success);
     }
 
     .dropzone input[type="file"] {
@@ -1642,7 +1718,161 @@
       const body = document.getElementById('toolBody');
 
       renderToolInterface(id, body);
+      initDropzones(body);
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // ============================================================
+    // UNIVERSAL DRAG & DROP FILE UPLOAD SYSTEM
+    // Enhances every .dropzone across all Image, PDF & Resume tools
+    // ============================================================
+    // Prevent browser from navigating away if a file is accidentally dropped outside a dropzone
+    ['dragover', 'drop'].forEach(evtName => {
+      window.addEventListener(evtName, (e) => {
+        e.preventDefault();
+      });
+    });
+
+    function formatAcceptLabel(accept) {
+      if (!accept) return 'Any supported file';
+      return accept
+        .split(',')
+        .map(s => s.trim().replace('image/*', 'Images (JPG, PNG, WebP)').replace('application/pdf', 'PDF').replace('image/jpeg', 'JPG').replace('image/png', 'PNG').toUpperCase())
+        .filter((v, i, a) => a.indexOf(v) === i)
+        .join(', ');
+    }
+
+    function isFileAccepted(file, acceptAttr) {
+      if (!acceptAttr) return true;
+      const rules = acceptAttr.split(',').map(r => r.trim().toLowerCase()).filter(Boolean);
+      const fileType = (file.type || '').toLowerCase();
+      const fileExt = '.' + (file.name.split('.').pop() || '').toLowerCase();
+      return rules.some(rule => {
+        if (rule.startsWith('.')) return fileExt === rule;
+        if (rule.endsWith('/*')) return fileType.startsWith(rule.slice(0, -1));
+        return fileType === rule;
+      });
+    }
+
+    function updateDropzoneFileDisplay(zone, fileList, isMultiple) {
+      let infoEl = zone.querySelector('.dropzone-files');
+      if (!fileList || !fileList.length) {
+        zone.classList.remove('has-file');
+        if (infoEl) infoEl.remove();
+        return;
+      }
+      zone.classList.add('has-file');
+      if (!infoEl) {
+        infoEl = document.createElement('div');
+        infoEl.className = 'dropzone-files';
+        zone.appendChild(infoEl);
+      }
+      const files = Array.from(fileList);
+      const summary = files.slice(0, 3).map(f => `${f.name} (${formatBytes(f.size)})`).join(' • ');
+      const extra = files.length > 3 ? ` +${files.length - 3} more` : '';
+      infoEl.innerHTML = `<strong>✓ ${files.length} file${files.length > 1 ? 's' : ''} ready:</strong> ${summary}${extra} <span style="display:block;font-size:0.74rem;color:var(--text-muted);margin-top:0.15rem;">Drop or click again to replace${isMultiple ? ' selection' : ''}</span>`;
+    }
+
+    function initDropzones(scopeEl) {
+      const zones = scopeEl.querySelectorAll('.dropzone');
+      zones.forEach(zone => {
+        const input = zone.querySelector('input[type="file"]');
+        if (!input || zone.dataset.dndInit === '1') return;
+        zone.dataset.dndInit = '1';
+
+        const isMultiple = input.hasAttribute('multiple');
+        const acceptAttr = input.getAttribute('accept') || '';
+
+        // Preserve original prompt text and enhance with icon + drag & drop layout
+        const rawText = Array.from(zone.childNodes)
+          .filter(n => n.nodeType === Node.TEXT_NODE)
+          .map(n => n.textContent.trim())
+          .join(' ')
+          .trim();
+
+        // Remove raw text nodes so we can render clean structured markup
+        Array.from(zone.childNodes).forEach(n => {
+          if (n.nodeType === Node.TEXT_NODE) n.remove();
+        });
+
+        const uiWrap = document.createElement('div');
+        uiWrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:0.35rem;pointer-events:none;';
+        uiWrap.innerHTML = `
+          <div class="dropzone-icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+          </div>
+          <div class="dropzone-title">Drag &amp; drop ${isMultiple ? 'your files' : 'your file'} here, or <span style="color:var(--accent-purple);text-decoration:underline;">click to browse</span></div>
+          <div class="dropzone-hint">${rawText ? rawText + ' • ' : ''}Supported: ${formatAcceptLabel(acceptAttr)}</div>
+        `;
+        zone.appendChild(uiWrap);
+
+        // Update file summary when user selects via click browser dialog
+        input.addEventListener('change', () => {
+          updateDropzoneFileDisplay(zone, input.files, isMultiple);
+        });
+
+        // Smooth drag visual feedback
+        let dragDepth = 0;
+        zone.addEventListener('dragenter', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dragDepth++;
+          zone.classList.add('dragover');
+        });
+
+        zone.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'copy';
+          zone.classList.add('dragover');
+        });
+
+        zone.addEventListener('dragleave', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dragDepth = Math.max(0, dragDepth - 1);
+          if (dragDepth === 0) zone.classList.remove('dragover');
+        });
+
+        // Handle dropped files with format validation
+        zone.addEventListener('drop', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dragDepth = 0;
+          zone.classList.remove('dragover');
+
+          const droppedFiles = Array.from(e.dataTransfer.files || []);
+          if (!droppedFiles.length) return;
+
+          const validFiles = droppedFiles.filter(f => isFileAccepted(f, acceptAttr));
+          const rejectedCount = droppedFiles.length - validFiles.length;
+
+          if (!validFiles.length) {
+            showToast(`Unsupported file type. Please drop: ${formatAcceptLabel(acceptAttr)}`);
+            return;
+          }
+          if (rejectedCount > 0) {
+            showToast(`${rejectedCount} unsupported file(s) skipped.`);
+          }
+
+          const finalFiles = isMultiple ? validFiles : [validFiles[0]];
+          try {
+            const dt = new DataTransfer();
+            finalFiles.forEach(f => dt.items.add(f));
+            input.files = dt.files;
+          } catch (err) {
+            showToast('Your browser blocked assigning dropped files. Please click to browse.');
+            return;
+          }
+
+          updateDropzoneFileDisplay(zone, input.files, isMultiple);
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+      });
     }
 
     // ============================================================
